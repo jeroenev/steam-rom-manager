@@ -228,15 +228,58 @@ describe("launch script", () => {
       );
       return p;
     };
-    // the "launcher": starts and stays open for 40 s
-    const launcher = path.join(root, windows ? "launcher.cmd" : "launcher.sh");
-    fs.writeFileSync(
-      launcher,
-      windows
-        ? "@echo off\r\nping -n 40 127.0.0.1 >nul\r\n"
-        : "#!/bin/sh\nsleep 40\n",
-      { mode: 0o755 },
+    // The "launcher": starts and stays open for 40 s, until the test ends it
+    // (left running, it would be one more program in the tests after this
+    // one). On Windows a copy of ping.exe of its own name, elsewhere a
+    // script that notes its process id.
+    const launcherName = "srmtestnowaitlauncher";
+    const pidFile = path.join(root, "launcher.pid");
+    const launcher = path.join(
+      root,
+      windows ? `${launcherName}.exe` : "launcher.sh",
     );
+    if (windows) {
+      fs.copyFileSync(
+        path.join(
+          process.env.SystemRoot || "C:\\Windows",
+          "System32",
+          "PING.EXE",
+        ),
+        launcher,
+      );
+    } else {
+      fs.writeFileSync(
+        launcher,
+        `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 40\n`,
+        { mode: 0o755 },
+      );
+    }
+    const launcherRuns = () =>
+      windows
+        ? spawnSync(
+            "tasklist.exe",
+            ["/FI", `IMAGENAME eq ${launcherName}.exe`, "/NH"],
+            { encoding: "utf8" },
+          ).stdout.includes(`${launcherName}.exe`)
+        : (() => {
+            try {
+              process.kill(Number(fs.readFileSync(pidFile, "utf8")), 0);
+              return true;
+            } catch {
+              return false;
+            }
+          })();
+    const endLauncher = () => {
+      if (windows) {
+        spawnSync("taskkill.exe", ["/F", "/IM", `${launcherName}.exe`]);
+      } else {
+        try {
+          process.kill(Number(fs.readFileSync(pidFile, "utf8")));
+        } catch {
+          // (gone already, or never started)
+        }
+      }
+    };
     await installLaunchScripts();
     await writeWrapperFile("11111111", "131", {
       title: "Install Only Game",
@@ -246,27 +289,34 @@ describe("launch script", () => {
         postLaunch: [{ script: step("post") }],
         postExit: [{ script: step("exit") }],
       }),
-      launchOptions: "",
+      launchOptions: windows ? "-n 40 127.0.0.1" : "",
       startInDirectory: root,
     });
     const began = Date.now();
-    const run = windows
-      ? spawnSync(
-          "powershell.exe",
-          [
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            wrapperFile("11111111", "131"),
-          ],
-          { encoding: "utf8", timeout: 90000 },
-        )
-      : spawnSync("/bin/sh", [wrapperFile("11111111", "131")], {
-          encoding: "utf8",
-          timeout: 90000,
-        });
-    expect(run.status, run.stderr).toBe(0);
+    let run: ReturnType<typeof spawnSync>;
+    try {
+      run = windows
+        ? spawnSync(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              wrapperFile("11111111", "131"),
+            ],
+            { encoding: "utf8", timeout: 90000 },
+          )
+        : spawnSync("/bin/sh", [wrapperFile("11111111", "131")], {
+            encoding: "utf8",
+            timeout: 90000,
+          });
+      // (the script returned while what it started still runs)
+      expect(launcherRuns()).toBe(true);
+    } finally {
+      endLauncher();
+    }
+    expect(run.status, String(run.stderr)).toBe(0);
     expect((Date.now() - began) / 1000).toBeLessThan(25);
     expect(fs.readFileSync(order, "utf8").trim().split(/\r?\n/)).toEqual([
       "pre pre-launch",

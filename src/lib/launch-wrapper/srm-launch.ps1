@@ -118,9 +118,15 @@ public static class SrmProcessPath {
     Return [SrmProcessPath]::Get($Id)
 }
 
+# Windows' own call first: Process.Path reads every module of the program,
+# which for a scan of every program takes most of a second (about 40 times
+# longer), long enough to miss a game's program that runs only a moment.
+# Process.Path where that call can't be made (Add-Type isn't allowed).
 function Get-ProcessPath($Process) {
+    $path = Get-ProcessPathById $Process.Id
+    If ($path) { Return $path }
     If ($Process.Path) { Return [string]$Process.Path }
-    Return Get-ProcessPathById $Process.Id
+    Return $null
 }
 
 # The game's processes. With a game folder: this Windows session's programs
@@ -178,6 +184,12 @@ function Wait-GameExit {
 Try {
     Write-Log "launching"
     Invoke-Stage "pre-launch" $Config.preLaunch
+
+    # (a game found by its folder is looked for as soon as it starts: the
+    # call that reads programs' paths is compiled now, which can take
+    # seconds, so that the first look isn't late for a game that exits at
+    # once)
+    If ($Config.game -and $Config.game.folder) { Get-ProcessPathById $PID | Out-Null }
 
     $started = $null
     $startFailed = $False
