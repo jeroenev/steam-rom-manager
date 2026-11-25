@@ -82,9 +82,15 @@ public static class SrmProcessPath {
     Return [SrmProcessPath]::Get($Id)
 }
 
+# Windows' own call first: Process.Path reads every module of the program,
+# which for a scan of every program takes most of a second (about 40 times
+# longer), long enough to miss a game's program that runs only a moment.
+# Process.Path where that call can't be made (Add-Type isn't allowed).
 function Get-ProcessPath($Process) {
+    $path = Get-ProcessPathById $Process.Id
+    If ($path) { Return $path }
     If ($Process.Path) { Return [string]$Process.Path }
-    Return Get-ProcessPathById $Process.Id
+    Return $null
 }
 
 # Whether a program from the game's folder (or a folder below it) runs. A
