@@ -18,6 +18,12 @@ $runDir = Join-Path ([IO.Path]::GetTempPath()) ("srm-launch-" + [guid]::NewGuid(
 New-Item -ItemType Directory -Path $runDir -Force | Out-Null
 $env:SRM_GAME_TITLE = $Config.title
 $env:SRM_RUN_DIR = $runDir
+# Steam sets SteamAppId to the shortcut's id, which is no Steam app. A
+# launcher this starts would pass it on to the game's programs, and those that
+# read it take the game for its Steam copy: the Rockstar Games Launcher
+# (GTA V from Epic) then fails with "Steam failed to initialize". The
+# overlay's own variables (SteamGameId, SteamOverlayGameId) stay.
+Remove-Item -Path Env:SteamAppId -ErrorAction SilentlyContinue
 
 function Write-Log([string]$message) {
     Try {
