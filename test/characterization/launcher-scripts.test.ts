@@ -1054,6 +1054,45 @@ describe.runIf(windows)("launcher scripts (EA app, Ubisoft Connect)", () => {
     ).toBe(true);
   }, 120000);
 
+  it("through SRM's launch script: the game doesn't get Steam's SteamAppId (the shortcut's id), the overlay's SteamGameId it does", async () => {
+    const dir = newDir("steam-env");
+    const out = path.join(dir, "env.txt");
+    const launch = path.join(dir, "launch.cmd");
+    fs.writeFileSync(
+      launch,
+      `@echo off\r\n>"${out}" echo [%SteamAppId%][%SteamGameId%]\r\n`,
+    );
+    await installLaunchScripts();
+    await writeWrapperFile("44444444", "321", {
+      title: "Steam Env Game",
+      wrapper: makeLaunchWrapper('"C:\\unused.exe"', undefined, {
+        launch: { file: launch },
+        preLaunch: [],
+        postLaunch: [],
+        postExit: [],
+      }),
+      launchOptions: "",
+      startInDirectory: "",
+    });
+    const result = spawnSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        wrapperFile("44444444", "321"),
+      ],
+      {
+        encoding: "utf8",
+        timeout: 60000,
+        env: { ...process.env, SteamAppId: "4017086046", SteamGameId: "123" },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.readFileSync(out, "utf8").trim()).toBe("[][123]");
+  }, 60000);
+
   it("does nothing when not run by SRM's launch script", () => {
     for (const script of [
       "ea-app-start.ps1",
